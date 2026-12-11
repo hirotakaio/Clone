@@ -13,7 +13,7 @@ form.addEventListener('submit',async e=>{
  progressTimer=setInterval(()=>{if(stageIndex<3&&Date.now()-startedAt>(stageIndex+1)*7000)stageIndex++;showStage(stageIndex)},1000);
  try{
   const res=await fetch(API_BASE+'/api/clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:document.querySelector('#target-url').value,maxPages:+document.querySelector('#max-pages').value,maxDepth:+document.querySelector('#max-depth').value,sameOrigin:document.querySelector('#same-origin').checked})});
-  if(!res.ok){const err=await res.json().catch(()=>({}));throw new Error(err.error||'Request failed: '+res.status)}
+  if(!res.ok){const err=await res.json().catch(()=>({}));if(res.status===429||/rate.?limit/i.test(err.error||''))throw new Error('Cloudflare is temporarily limiting browser sessions. Wait a little while before trying again, and avoid running multiple clones at once.');throw new Error(err.error||'Request failed: '+res.status)}
   const blob=await res.blob(),a=document.createElement('a'),objectUrl=URL.createObjectURL(blob);a.href=objectUrl;a.download='hirotaka-clone.zip';a.click();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
   progress.hidden=true;result.hidden=false;result.textContent='Export complete — '+res.headers.get('X-Clone-Pages')+' pages and '+res.headers.get('X-Clone-Assets')+' assets. Total time: '+Math.floor((Date.now()-startedAt)/1000)+'s.';
  }catch(err){document.querySelector('#progress-label').textContent='Clone failed';document.querySelector('#progress-detail').textContent=err.message}
