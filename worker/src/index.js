@@ -34,7 +34,7 @@ async function buildArchive(input,env){
  const maxPages=Math.min(50,Math.max(1,Number(input.maxPages)||10),Number(env.MAX_PAGES)||50);
  const maxDepth=Math.min(4,Math.max(0,Number(input.maxDepth)||2));
  const sameOrigin=input.sameOrigin!==false,rootOrigin=start.origin;
- const browser=await puppeteer.launch(env.BROWSER),zip=new JSZip(),queue=[{url:start.href,depth:0}],visited=new Set(),pageMap=new Map(),assetMap=new Map(),assetTasks=[];
+ let browser;try{browser=await puppeteer.launch(env.BROWSER)}catch(error){const message=String(error?.message||error);if(/429|rate.?limit|too many requests/i.test(message))throw new Error("Cloudflare Browser Rendering is temporarily rate-limited. Wait a little while, then try again. Avoid starting multiple clone jobs at once.");throw new Error("Could not start the cloud browser: "+message)}const zip=new JSZip(),queue=[{url:start.href,depth:0}],visited=new Set(),pageMap=new Map(),assetMap=new Map(),assetTasks=[];
  let totalBytes=0,assetCount=0;
  try{
   while(queue.length&&visited.size<maxPages){
@@ -106,6 +106,6 @@ export default {
   let body;try{body=await request.json()}catch{return json({error:"Request body must be valid JSON."},400,origin,env)}
   if(typeof body.url!=="string"||body.url.length>2048)return json({error:"A website URL is required."},400,origin,env);
   try{const result=await buildArchive(body,env);return new Response(result.blob,{headers:{"Content-Type":"application/zip","Content-Disposition":"attachment; filename=hirotaka-clone.zip","X-Clone-Pages":String(result.pages),"X-Clone-Assets":String(result.assets),...cors(origin,env)}})}
-  catch(error){return json({error:error instanceof Error?error.message:"The clone could not be completed."},400,origin,env)}
+  catch(error){const message=error instanceof Error?error.message:"The clone could not be completed.";const limited=/temporarily rate-limited|429|rate.?limit/i.test(message);return json({error:message},limited?429:400,origin,env)}
  }
 };
