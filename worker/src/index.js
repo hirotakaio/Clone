@@ -14,7 +14,21 @@ function safeUrl(raw,base){
 }
 function hash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return(h>>>0).toString(16)}
 function ext(url,type){return new URL(url).pathname.match(/\.[a-zA-Z0-9]{2,7}$/)?.[0]||({"image/svg+xml":".svg","image/png":".png","image/jpeg":".jpg","image/webp":".webp","font/woff2":".woff2","text/css":".css","application/javascript":".js","text/javascript":".js"}[type]||".bin")}
-function isAsset(type){return /^(image\/|font\/|text\/css|application\/(javascript|x-javascript)|text\/javascript)/i.test(type)}
+function isAsset(type){return /^(image\/|font\/|text\/css|application\/(javascript|x-javascript|font-woff|vnd\.ms-fontobject)|text\/javascript|video\/|audio\/)/i.test(type)}
+
+function rewriteCss(css,base,assetMap){
+ return css.replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi,(whole,q,raw)=>{
+  const value=raw.trim();
+  if(!value||/^(data:|blob:|#|javascript:)/i.test(value))return whole;
+  let resolved;try{resolved=new URL(value,base)}catch{return whole}
+  const local=assetMap.get(resolved.href);
+  return local?'url("./'+local.split("/").pop()+'")':whole;
+ }).replace(/@import\s+(?:url\()?(['"])(.*?)\1\)?/gi,(whole,q,value)=>{
+  let resolved;try{resolved=new URL(value,base)}catch{return whole}
+  const local=assetMap.get(resolved.href);
+  return local?'@import "./'+local.split("/").pop()+'"':whole;
+ });
+}
 async function buildArchive(input,env){
  const start=safeUrl(input.url);if(!start)throw new Error("Enter a valid public HTTP or HTTPS website URL.");
  const maxPages=Math.min(50,Math.max(1,Number(input.maxPages)||10),Number(env.MAX_PAGES)||50);
@@ -26,7 +40,7 @@ async function buildArchive(input,env){
   while(queue.length&&visited.size<maxPages){
    const item=queue.shift(),target=safeUrl(item.url);if(!target||visited.has(target.href)||(sameOrigin&&target.origin!==rootOrigin))continue;
    visited.add(target.href);
-   const page=await browser.newPage();page.setDefaultNavigationTimeout(22000);page.setDefaultTimeout(7000);
+   const page=await browser.newPage();await page.setViewport({width:1440,height:1000,deviceScaleFactor:1});page.setDefaultNavigationTimeout(22000);page.setDefaultTimeout(7000);
    await page.setRequestInterception(true);
    page.on("request",req=>{const safe=safeUrl(req.url());if(!safe||(sameOrigin&&safe.origin!==rootOrigin)){req.abort().catch(()=>{});return;}req.continue().catch(()=>{});});
    page.on("response",res=>{
@@ -43,9 +57,26 @@ async function buildArchive(input,env){
    try{
     await page.goto(target.href,{waitUntil:"networkidle2",timeout:22000}).catch(()=>{});
     await new Promise(resolve=>setTimeout(resolve,800));
+    await page.evaluate(async()=>{
+     if(document.fonts?.ready)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,4000))]);
+     const max=Math.min(document.body?.scrollHeight||0,12000);
+     for(let y=0;y<max;y+=Math.max(500,Math.floor(innerHeight*.8))){scrollTo(0,y);await new Promise(r=>setTimeout(r,120));}
+     scrollTo(0,0);
+     await Promise.all(Array.from(document.images).map(img=>img.decode?.().catch(()=>{})));
+    }).catch(()=>{});
     const final=safeUrl(page.url());if(!final||(sameOrigin&&final.origin!==rootOrigin))continue;
     const links=await page.$$eval("a[href]",els=>els.map(a=>a.href)).catch(()=>[]);
     if(item.depth<maxDepth)for(const href of links){const next=safeUrl(href,final.href);if(next&&(!sameOrigin||next.origin===rootOrigin)&&!visited.has(next.href)&&queue.length<maxPages*6)queue.push({url:next.href,depth:item.depth+1});}
+    await page.evaluate(()=>{
+     const absolute=value=>{try{return new URL(value,document.baseURI).href}catch{return value}};
+     for(const el of document.querySelectorAll("a[href],area[href]"))el.setAttribute("href",absolute(el.getAttribute("href")));
+     for(const el of document.querySelectorAll("img[src],source[src],video[src],audio[src],script[src],iframe[src],input[src],link[rel~='stylesheet'],link[rel~='icon'],link[rel~='preload'],link[rel~='modulepreload']")){
+      const attr=el.tagName==="LINK"?"href":"src",value=el.getAttribute(attr);if(value)el.setAttribute(attr,absolute(value));
+     }
+     for(const el of document.querySelectorAll("[srcset]"))el.setAttribute("srcset",el.getAttribute("srcset").split(",").map(part=>{const bits=part.trim().split(/\s+/);bits[0]=absolute(bits[0]);return bits.join(" ")}).join(", "));
+     for(const el of document.querySelectorAll("[style]"))el.setAttribute("style",el.getAttribute("style").replace(/url\((['"]?)(.*?)\1\)/gi,(m,q,v)=>{const x=v.trim();return /^(data:|blob:|#)/i.test(x)?m:"url("+q+absolute(x)+q+")"}));
+     for(const el of document.querySelectorAll("style"))el.textContent=el.textContent.replace(/url\((['"]?)(.*?)\1\)/gi,(m,q,v)=>{const x=v.trim();return /^(data:|blob:|#)/i.test(x)?m:"url("+q+absolute(x)+q+")"});
+    }).catch(()=>{});
     const html=await page.content();
     const output=pageMap.has(final.href)?pageMap.get(final.href):(pageMap.size===0?"site/index.html":"site/page-"+hash(final.href)+".html");
     pageMap.set(final.href,output);
@@ -54,6 +85,9 @@ async function buildArchive(input,env){
   }
   await Promise.allSettled(assetTasks);
   if(!pageMap.size)throw new Error("No pages could be captured. Check the URL or whether the site allows browser access.");
+  for(const [remote,local] of assetMap){
+   if(/\.css$/i.test(local)){const file=zip.file(local);if(file){const css=await file.async("string");zip.file(local,rewriteCss(css,remote,assetMap));}}
+  }
   for(const [remote,local] of assetMap){const relative="./assets/"+local.split("/").pop();for(const path of Object.values(pageMap)){const file=zip.file(path);if(file){const html=await file.async("string");zip.file(path,html.split(remote).join(relative));}}}
   for(const [remote,local] of pageMap){const targetUrl=new URL(remote);for(const [other,otherPath] of pageMap){const rel=otherPath==="site/index.html"?"./index.html":"./"+otherPath.replace("site/","");const from=zip.file(local);if(from){const html=await from.async("string");zip.file(local,html.split(other).join(rel));}}}
   zip.file("README.txt","Hirotaka Clone export\n\nBest-effort browser-rendered frontend capture. Review links, forms, scripts, assets and responsive behavior before reuse. Server-side logic and protected resources are not included.\n");
