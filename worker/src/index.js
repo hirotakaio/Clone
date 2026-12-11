@@ -29,6 +29,19 @@ function rewriteCss(css,base,assetMap){
   return local?'@import "./'+local.split("/").pop()+'"':whole;
  });
 }
+async function verifyTurnstile(token,request,env){
+ if(!env.TURNSTILE_SECRET)return {ok:false,status:503,error:"Turnstile is not configured on the Worker. Add the TURNSTILE_SECRET secret."};
+ if(typeof token!=="string"||!token||token.length>4096)return {ok:false,status:403,error:"Complete the Cloudflare human verification first."};
+ const form=new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token});
+ const ip=request.headers.get("CF-Connecting-IP");if(ip)form.set("remoteip",ip);
+ let response,data;
+ try{response=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form});data=await response.json();}
+ catch{return {ok:false,status:502,error:"Could not contact Cloudflare verification. Please try again."};}
+ const expectedHostname=env.TURNSTILE_HOSTNAME||"hirotakaio.github.io";
+ if(!response.ok||!data?.success||data.hostname!==expectedHostname)return {ok:false,status:403,error:"Cloudflare human verification failed or expired. Please verify again."};
+ return {ok:true};
+}
+
 async function buildArchive(input,env){
  const start=safeUrl(input.url);if(!start)throw new Error("Enter a valid public HTTP or HTTPS website URL.");
  const maxPages=Math.min(50,Math.max(1,Number(input.maxPages)||10),Number(env.MAX_PAGES)||50);
@@ -105,6 +118,7 @@ export default {
   if(origin!==env.ALLOWED_ORIGIN)return json({error:"Origin not allowed"},403,origin,env);
   let body;try{body=await request.json()}catch{return json({error:"Request body must be valid JSON."},400,origin,env)}
   if(typeof body.url!=="string"||body.url.length>2048)return json({error:"A website URL is required."},400,origin,env);
+  const verification=await verifyTurnstile(body.turnstileToken,request,env);if(!verification.ok)return json({error:verification.error},verification.status,origin,env);
   try{const result=await buildArchive(body,env);return new Response(result.blob,{headers:{"Content-Type":"application/zip","Content-Disposition":"attachment; filename=hirotaka-clone.zip","X-Clone-Pages":String(result.pages),"X-Clone-Assets":String(result.assets),...cors(origin,env)}})}
   catch(error){const message=error instanceof Error?error.message:"The clone could not be completed.";const limited=/temporarily rate-limited|429|rate.?limit/i.test(message);return json({error:message},limited?429:400,origin,env)}
  }
