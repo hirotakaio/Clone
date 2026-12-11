@@ -13,18 +13,18 @@ function safeUrl(raw,base){
  u.hash="";return u;
 }
 function hash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return(h>>>0).toString(16)}
-function ext(url,type){return new URL(url).pathname.match(/\.[a-zA-Z0-9]{2,7}$/)?.[0]||({"image/svg+xml":".svg","image/png":".png","image/jpeg":".jpg","image/webp":".webp","font/woff2":".woff2","text/css":".css","application/javascript":".js","text/javascript":".js"}[type]||".bin")}
-function isAsset(type){return /^(image\/|font\/|text\/css|application\/(javascript|x-javascript|font-woff|vnd\.ms-fontobject)|text\/javascript|video\/|audio\/)/i.test(type)}
+function ext(url,type){return new URL(url).pathname.match(/\.[a-zA-Z0-9]{2,7}$/)?.[0]||({"image/svg+xml":".svg","image/png":".png","image/jpeg":".jpg","image/webp":".webp","image/gif":".gif","image/avif":".avif","image/x-icon":".ico","image/vnd.microsoft.icon":".ico","font/woff":".woff","font/woff2":".woff2","font/ttf":".ttf","font/otf":".otf","application/font-woff":".woff","application/vnd.ms-fontobject":".eot","application/x-font-ttf":".ttf","application/x-font-opentype":".otf","text/css":".css","application/javascript":".js","text/javascript":".js"}[type]||".bin")}
+function isAsset(type,resourceType){return /^(image\/|font\/|text\/css|application\/(javascript|x-javascript|font-woff|vnd\.ms-fontobject)|text\/javascript|video\/|audio\/)/i.test(type)||["image","font","stylesheet","script","media"].includes(resourceType)}
 
 function rewriteCss(css,base,assetMap){
  return css.replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi,(whole,q,raw)=>{
   const value=raw.trim();
   if(!value||/^(data:|blob:|#|javascript:)/i.test(value))return whole;
-  let resolved;try{resolved=new URL(value,base)}catch{return whole}
+  let resolved;try{resolved=new URL(value,base);resolved.hash=""}catch{return whole}
   const local=assetMap.get(resolved.href);
   return local?'url("./'+local.split("/").pop()+'")':whole;
  }).replace(/@import\s+(?:url\()?(['"])(.*?)\1\)?/gi,(whole,q,value)=>{
-  let resolved;try{resolved=new URL(value,base)}catch{return whole}
+  let resolved;try{resolved=new URL(value,base);resolved.hash=""}catch{return whole}
   const local=assetMap.get(resolved.href);
   return local?'@import "./'+local.split("/").pop()+'"':whole;
  });
@@ -42,13 +42,13 @@ async function buildArchive(input,env){
    visited.add(target.href);
    const page=await browser.newPage();await page.setViewport({width:1440,height:1000,deviceScaleFactor:1});page.setDefaultNavigationTimeout(22000);page.setDefaultTimeout(7000);
    await page.setRequestInterception(true);
-   page.on("request",req=>{const safe=safeUrl(req.url());if(!safe||(sameOrigin&&safe.origin!==rootOrigin)){req.abort().catch(()=>{});return;}req.continue().catch(()=>{});});
+   page.on("request",req=>{const safe=safeUrl(req.url());if(!safe){req.abort().catch(()=>{});return;}req.continue().catch(()=>{});});
    page.on("response",res=>{
     const task=(async()=>{try{
      if(assetCount>=Math.min(300,Number(env.MAX_ASSETS)||300))return;
      if(res.request().isNavigationRequest())return;
      const remote=safeUrl(res.url()),type=(res.headers()["content-type"]||"").split(";")[0];
-     if(!remote||!isAsset(type)||(sameOrigin&&remote.origin!==rootOrigin)||assetMap.has(remote.href))return;
+     if(!remote||!isAsset(type,res.request().resourceType())||assetMap.has(remote.href))return;
      const data=await res.buffer();if(!data?.length||totalBytes+data.length>Math.min(25000000,Number(env.MAX_TOTAL_BYTES)||25000000))return;
      const name="site/assets/"+hash(remote.href)+ext(remote.href,type);
      assetMap.set(remote.href,name);zip.file(name,data);totalBytes+=data.length;assetCount++;
