@@ -29,6 +29,8 @@ jobs:
       - name: Sync Turnstile secret to Worker
         shell: bash
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
         run: printf '%s' "$TURNSTILE_SECRET" | npx wrangler secret put TURNSTILE_SECRET
       - name: Deploy Worker
