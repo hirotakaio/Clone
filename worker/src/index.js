@@ -43,15 +43,17 @@ async function verifyTurnstile(token,request,env){
 }
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-function browserRetryDelay(error,attempt){
+function browserRetryDelay(error,attempt,acquisition=false){
  const raw=error?.headers?.get?.("Retry-After")??error?.response?.headers?.get?.("Retry-After");
  if(raw!==null&&raw!==undefined){
   const seconds=Number(raw);
-  if(Number.isFinite(seconds)&&seconds>=0)return Math.min(20000,seconds*1000);
+  if(Number.isFinite(seconds)&&seconds>=0)return Math.min(120000,seconds*1000);
   const date=Date.parse(raw);
-  if(Number.isFinite(date))return Math.min(20000,Math.max(0,date-Date.now()));
+  if(Number.isFinite(date))return Math.min(120000,Math.max(0,date-Date.now()));
  }
- return Math.min(5000,750*(2**attempt));
+ // Workers Free permits one new Browser Run session every 20 seconds.
+ // The Puppeteer SDK does not expose the 429 response headers.
+ return acquisition?20500:Math.min(5000,750*(2**attempt));
 }
 function transientBrowserError(error){
  const status=Number(error?.status??error?.statusCode??0);
@@ -74,7 +76,7 @@ async function buildArchive(input,env){
     console.log("Could not list Browser Run sessions",String(error?.message||error));
     if(transientBrowserError(error)&&pass<3){
      const wait=browserRetryDelay(error,pass);
-     if(totalRetryWait+wait<=20000){await sleep(wait);totalRetryWait+=wait;continue;}
+     if(totalRetryWait+wait<=22000){await sleep(wait);totalRetryWait+=wait;continue;}
     }
    }
    for(const session of sessions){
@@ -91,7 +93,7 @@ async function buildArchive(input,env){
       console.log("Could not reuse browser session",session.sessionId,String(error?.message||error));
       if(!transientBrowserError(error)||attempt===2)break;
       const wait=browserRetryDelay(error,attempt);
-      if(totalRetryWait+wait>20000)break;
+      if(totalRetryWait+wait>22000)break;
       await sleep(wait);totalRetryWait+=wait;
      }
     }
@@ -101,13 +103,15 @@ async function buildArchive(input,env){
    let limits=null;
    try{limits=await puppeteer.limits(env.BROWSER)}catch(error){console.log("Could not read browser limits",String(error?.message||error))}
    if(limits?.allowedBrowserAcquisitions===0){
-    const wait=Math.max(0,Number(limits.timeUntilNextAllowedBrowserAcquisition)||0);
-    if(pass<3&&wait>0&&totalRetryWait+wait+250<=20000){
-     await sleep(wait+250);totalRetryWait+=wait+250;continue;
+    const reportedWait=Math.max(0,Number(limits.timeUntilNextAllowedBrowserAcquisition)||0);
+    const wait=Math.max(20500,reportedWait);
+    if(pass<3&&totalRetryWait+wait<=22000){
+     console.log("Browser acquisition is unavailable; retrying after",wait,"ms");
+     await sleep(wait);totalRetryWait+=wait;continue;
     }
     const active=Array.isArray(limits.activeSessions)?limits.activeSessions.length:"unknown";
     const max=Number.isFinite(limits.maxConcurrentSessions)?limits.maxConcurrentSessions:"unknown";
-    throw new Error("Cloudflare is not allowing a new browser session yet. Active sessions: "+active+"/"+max+". The reported acquisition cooldown is "+Math.ceil(wait/1000)+" seconds. No browser was started; try again after Cloudflare releases the limit.");
+    throw new Error("Cloudflare is not allowing a new browser session yet. Active sessions: "+active+"/"+max+". Reported cooldown: "+Math.ceil(reportedWait/1000)+" seconds. The Worker already applied the Free-plan 20-second acquisition interval. No browser was started.");
    }
    try{
     browser=await puppeteer.launch(env.BROWSER,{keep_alive:120000});
@@ -117,8 +121,8 @@ async function buildArchive(input,env){
     const message=String(error?.message||error);
     if(/browser time limit exceeded for today/i.test(message))throw error;
     if(!transientBrowserError(error)||pass===3)throw error;
-    const wait=browserRetryDelay(error,pass);
-    if(totalRetryWait+wait>20000)throw error;
+    const wait=browserRetryDelay(error,pass,true);
+    if(totalRetryWait+wait>22000)throw error;
     console.log("Browser acquisition was rate-limited; retrying after",wait,"ms");
     await sleep(wait);totalRetryWait+=wait;
    }
@@ -137,7 +141,7 @@ async function buildArchive(input,env){
    const waitMs=Number(limits?.timeUntilNextAllowedBrowserAcquisition)||0;
    const active=Array.isArray(limits?.activeSessions)?limits.activeSessions.length:null;
    const max=Number.isFinite(limits?.maxConcurrentSessions)?limits.maxConcurrentSessions:null;
-   throw new Error("Cloudflare still rate-limited Browser Run after automatic retries (HTTP 429). Active sessions: "+(active===null?"unknown":active)+(max===null?"":"/"+max)+". Reported cooldown: "+Math.ceil(waitMs/1000)+" seconds. This is a Cloudflare Browser Run account limit, not the 100,000-request quota.");
+   throw new Error("Cloudflare still rate-limited Browser Run after the documented 20-second Free-plan acquisition interval (HTTP 429). Active sessions: "+(active===null?"unknown":active)+(max===null?"":"/"+max)+". Reported cooldown: "+Math.ceil(waitMs/1000)+" seconds. Original Browser Run error: "+message+". If this persists, check the 10-minute daily Browser Run allowance in Cloudflare; code cannot reset account quotas.");
   }
   throw new Error("Could not start the cloud browser: "+message)
  }
