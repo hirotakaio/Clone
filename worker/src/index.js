@@ -47,13 +47,27 @@ async function buildArchive(input,env){
  const maxPages=Math.min(50,Math.max(1,Number(input.maxPages)||10),Number(env.MAX_PAGES)||50);
  const maxDepth=Math.min(4,Math.max(0,Number(input.maxDepth)||2));
  const sameOrigin=input.sameOrigin!==false,rootOrigin=start.origin;
- let browser;try{browser=await puppeteer.launch(env.BROWSER)}catch(error){const message=String(error?.message||error);if(/429|rate.?limit|too many requests/i.test(message))throw new Error("Cloudflare Browser Rendering is temporarily rate-limited. Wait a little while, then try again. Avoid starting multiple clone jobs at once.");throw new Error("Could not start the cloud browser: "+message)}const zip=new JSZip(),queue=[{url:start.href,depth:0}],visited=new Set(),pageMap=new Map(),assetMap=new Map(),assetTasks=[];
+ let browser,context;
+ try{
+  let sessions=[];try{sessions=await puppeteer.sessions(env.BROWSER)}catch{}
+  for(const session of sessions){
+   try{browser=await puppeteer.connect(env.BROWSER,session.sessionId);break}catch(error){console.log("Could not reuse browser session",session.sessionId,String(error?.message||error))}
+  }
+  if(!browser)browser=await puppeteer.launch(env.BROWSER);
+  context=await browser.createBrowserContext();
+ }catch(error){
+  if(browser)await browser.disconnect().catch(()=>{});
+  const message=String(error?.message||error);
+  if(/429|rate.?limit|too many requests|browser time limit exceeded/i.test(message))throw new Error("Cloudflare Browser Run is temporarily limiting new browser sessions. The clone service now reuses active sessions; if the daily Free-plan browser allowance is exhausted, it becomes available again after the UTC daily reset.");
+  throw new Error("Could not start the cloud browser: "+message)
+ }
+ const zip=new JSZip(),queue=[{url:start.href,depth:0}],visited=new Set(),pageMap=new Map(),assetMap=new Map(),assetTasks=[];
  let totalBytes=0,assetCount=0;
  try{
   while(queue.length&&visited.size<maxPages){
    const item=queue.shift(),target=safeUrl(item.url);if(!target||visited.has(target.href)||(sameOrigin&&target.origin!==rootOrigin))continue;
    visited.add(target.href);
-   const page=await browser.newPage();await page.setViewport({width:1440,height:1000,deviceScaleFactor:1});page.setDefaultNavigationTimeout(15000);page.setDefaultTimeout(7000);
+   const page=await context.newPage();await page.setViewport({width:1440,height:1000,deviceScaleFactor:1});page.setDefaultNavigationTimeout(15000);page.setDefaultTimeout(7000);
    await page.setRequestInterception(true);
    page.on("request",req=>{const safe=safeUrl(req.url());if(!safe){req.abort().catch(()=>{});return;}req.continue().catch(()=>{});});
    page.on("response",res=>{
@@ -107,7 +121,7 @@ async function buildArchive(input,env){
   zip.file("README.txt","Hirotaka Clone export\n\nBest-effort browser-rendered frontend capture. Review links, forms, scripts, assets and responsive behavior before reuse. Server-side logic and protected resources are not included.\n");
   const blob=await zip.generateAsync({type:"uint8array",compression:"DEFLATE",compressionOptions:{level:5}});
   return {blob,pages:pageMap.size,assets:assetCount};
- }finally{await browser.close();}
+ }finally{await context.close().catch(()=>{});await browser.disconnect().catch(()=>{});}
 }
 export default {
  async fetch(request,env){
