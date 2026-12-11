@@ -47,7 +47,7 @@ async function buildArchive(input,env){
     const links=await page.$$eval("a[href]",els=>els.map(a=>a.href)).catch(()=>[]);
     if(item.depth<maxDepth)for(const href of links){const next=safeUrl(href,final.href);if(next&&(!sameOrigin||next.origin===rootOrigin)&&!visited.has(next.href)&&queue.length<maxPages*6)queue.push({url:next.href,depth:item.depth+1});}
     const html=await page.content();
-    const output=pageMap.has(final.href)?pageMap.get(final.href):(pageMap.size===0?"site/index.html":"site/pages/"+hash(final.href)+".html");
+    const output=pageMap.has(final.href)?pageMap.get(final.href):(pageMap.size===0?"site/index.html":"site/page-"+hash(final.href)+".html");
     pageMap.set(final.href,output);
     zip.file(output,html);
    }finally{await page.close().catch(()=>{});}
