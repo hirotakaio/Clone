@@ -49,31 +49,30 @@ async function buildArchive(input,env){
  const sameOrigin=input.sameOrigin!==false,rootOrigin=start.origin;
  let browser,context;
  try{
-  let sessions=[];try{sessions=await puppeteer.sessions(env.BROWSER)}catch(error){console.log("Could not list browser sessions",String(error?.message||error))}
+  let sessions=[];
+  try{sessions=await puppeteer.sessions(env.BROWSER)}catch(error){console.log("Could not list browser sessions",String(error?.message||error))}
   for(const session of sessions){
    let candidate;
    try{
     candidate=await puppeteer.connect(env.BROWSER,session.sessionId);
-    const client=await candidate.target().createCDPSession();
-    let hasCapacity=false;
-    try{
-     const {browserContextIds=[]}=await client.send("Target.getBrowserContexts");
-     hasCapacity=browserContextIds.length<4;
-    }finally{await client.detach().catch(()=>{})}
-    if(hasCapacity){browser=candidate;break;}
-    await candidate.disconnect();
+    browser=candidate;
+    console.log("Reusing Browser Run session",session.sessionId);
+    break;
    }catch(error){
     if(candidate)await candidate.disconnect().catch(()=>{});
     console.log("Could not reuse browser session",session.sessionId,String(error?.message||error));
    }
   }
   if(!browser){
-   let limits=null;try{limits=await puppeteer.limits(env.BROWSER)}catch(error){console.log("Could not read browser limits",String(error?.message||error))}
+   let limits=null;
+   try{limits=await puppeteer.limits(env.BROWSER)}catch(error){console.log("Could not read browser limits",String(error?.message||error))}
    if(limits&&limits.allowedBrowserAcquisitions===0){
-    const active=Array.isArray(limits.activeSessions)?limits.activeSessions.length:0;
-    throw new Error("Cloudflare's new-browser cooldown is active. Existing browser sessions: "+active+"; wait for the next browser slot before retrying.");
+    const waitMs=Number(limits.timeUntilNextAllowedBrowserAcquisition)||0;
+    const waitSeconds=Math.max(1,Math.ceil(waitMs/1000));
+    throw new Error("Cloudflare's browser-session acquisition cooldown is active. No reusable session was available. Retry in approximately "+waitSeconds+" seconds.");
    }
    browser=await puppeteer.launch(env.BROWSER,{keep_alive:120000});
+   console.log("Started a new Browser Run session");
   }
   context=await browser.createBrowserContext();
  }catch(error){
@@ -82,9 +81,10 @@ async function buildArchive(input,env){
   if(/browser time limit exceeded for today/i.test(message))throw new Error("Cloudflare's daily Browser Run allowance has been reached. This is separate from the 100,000-request counter; the Free plan's browser-time allowance resets at 00:00 UTC.");
   if(/429|rate.?limit|too many requests|browser instance limit/i.test(message)){
    let limits=null;try{limits=await puppeteer.limits(env.BROWSER)}catch{}
+   const waitMs=Number(limits?.timeUntilNextAllowedBrowserAcquisition)||0;
    const active=Array.isArray(limits?.activeSessions)?limits.activeSessions.length:null;
    const max=Number.isFinite(limits?.maxConcurrentSessions)?limits.maxConcurrentSessions:null;
-   throw new Error("Cloudflare rejected browser-session acquisition (HTTP 429). Active sessions: "+(active===null?"unknown":active)+(max===null?"":"/"+max)+". This is a session/concurrency limit, not the 100,000-request quota. Try again after the session slot or acquisition cooldown clears.");
+   throw new Error("Cloudflare rejected browser-session acquisition (HTTP 429). Active sessions: "+(active===null?"unknown":active)+(max===null?"":"/"+max)+". Next allowed acquisition in approximately "+Math.max(0,Math.ceil(waitMs/1000))+" seconds. This is a Browser Run session rate limit, not the 100,000-request quota.");
   }
   throw new Error("Could not start the cloud browser: "+message)
  }
