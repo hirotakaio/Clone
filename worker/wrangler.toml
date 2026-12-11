@@ -1,0 +1,13 @@
+name = "hirotaka-clone-api"
+main = "src/index.js"
+compatibility_date = "2026-12-11"
+compatibility_flags = ["nodejs_compat"]
+
+[browser]
+binding = "BROWSER"
+
+[vars]
+ALLOWED_ORIGIN = "https://hirotakaio.github.io"
+MAX_PAGES = "50"
+MAX_ASSETS = "300"
+MAX_TOTAL_BYTES = "25000000"
