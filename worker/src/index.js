@@ -42,7 +42,7 @@ async function buildArchive(input,env){
    });
    try{
     await page.goto(target.href,{waitUntil:"networkidle2",timeout:22000}).catch(()=>{});
-    await page.waitForTimeout(800).catch(()=>{});
+    await new Promise(resolve=>setTimeout(resolve,800));
     const final=safeUrl(page.url());if(!final||(sameOrigin&&final.origin!==rootOrigin))continue;
     const links=await page.$$eval("a[href]",els=>els.map(a=>a.href)).catch(()=>[]);
     if(item.depth<maxDepth)for(const href of links){const next=safeUrl(href,final.href);if(next&&(!sameOrigin||next.origin===rootOrigin)&&!visited.has(next.href)&&queue.length<maxPages*6)queue.push({url:next.href,depth:item.depth+1});}
