@@ -133,7 +133,7 @@ async function buildArchive(input,env){
   }
   context=await browser.createBrowserContext();
  }catch(error){
-  if(browser)await browser.disconnect().catch(()=>{});
+  if(browser)await browser.close().catch(()=>{});
   const message=String(error?.message||error);
   if(/browser time limit exceeded for today/i.test(message))throw new Error("Cloudflare's daily Browser Run allowance has been reached. This is separate from the 100,000-request counter; the Free plan's browser-time allowance resets at 00:00 UTC.");
   if(/429|rate.?limit|too many requests|browser instance limit/i.test(message)){
@@ -205,7 +205,7 @@ async function buildArchive(input,env){
   zip.file("README.txt","Hirotaka Clone export\n\nBest-effort browser-rendered frontend capture. Review links, forms, scripts, assets and responsive behavior before reuse. Server-side logic and protected resources are not included.\n");
   const blob=await zip.generateAsync({type:"uint8array",compression:"DEFLATE",compressionOptions:{level:5}});
   return {blob,pages:pageMap.size,assets:assetCount};
- }finally{await context.close().catch(()=>{});await browser.disconnect().catch(()=>{});}
+ }finally{await context.close().catch(()=>{});await browser.close().catch(()=>{});}
 }
 export default {
  async fetch(request,env){
