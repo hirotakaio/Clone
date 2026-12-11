@@ -40,7 +40,7 @@ async function buildArchive(input,env){
   while(queue.length&&visited.size<maxPages){
    const item=queue.shift(),target=safeUrl(item.url);if(!target||visited.has(target.href)||(sameOrigin&&target.origin!==rootOrigin))continue;
    visited.add(target.href);
-   const page=await browser.newPage();await page.setViewport({width:1440,height:1000,deviceScaleFactor:1});page.setDefaultNavigationTimeout(22000);page.setDefaultTimeout(7000);
+   const page=await browser.newPage();await page.setViewport({width:1440,height:1000,deviceScaleFactor:1});page.setDefaultNavigationTimeout(15000);page.setDefaultTimeout(7000);
    await page.setRequestInterception(true);
    page.on("request",req=>{const safe=safeUrl(req.url());if(!safe){req.abort().catch(()=>{});return;}req.continue().catch(()=>{});});
    page.on("response",res=>{
@@ -55,12 +55,13 @@ async function buildArchive(input,env){
     }catch{} })();assetTasks.push(task);
    });
    try{
-    await page.goto(target.href,{waitUntil:"networkidle2",timeout:22000}).catch(()=>{});
-    await new Promise(resolve=>setTimeout(resolve,800));
+    await page.goto(target.href,{waitUntil:"domcontentloaded",timeout:15000}).catch(()=>{});
+    await page.waitForNetworkIdle({idleTime:500,timeout:5000}).catch(()=>{});
+    await new Promise(resolve=>setTimeout(resolve,350));
     await page.evaluate(async()=>{
-     if(document.fonts?.ready)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,4000))]);
-     const max=Math.min(document.body?.scrollHeight||0,12000);
-     for(let y=0;y<max;y+=Math.max(500,Math.floor(innerHeight*.8))){scrollTo(0,y);await new Promise(r=>setTimeout(r,120));}
+     if(document.fonts?.ready)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,1800))]);
+     const max=Math.min(document.body?.scrollHeight||0,8000);
+     for(let y=0;y<max;y+=Math.max(600,Math.floor(innerHeight*.9))){scrollTo(0,y);await new Promise(r=>setTimeout(r,80));}
      scrollTo(0,0);
      await Promise.all(Array.from(document.images).map(img=>img.decode?.().catch(()=>{})));
     }).catch(()=>{});
