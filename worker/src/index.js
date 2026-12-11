@@ -113,7 +113,7 @@ export default {
  async fetch(request,env){
   const origin=request.headers.get("Origin")||"",url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{headers:{...cors(origin,env),"Access-Control-Max-Age":"86400"}});
-  if(url.pathname==="/api/health"&&request.method==="GET")return json({ok:true,service:"hirotaka-clone-api",browserRendering:!!env.BROWSER},200,origin,env);
+  if(url.pathname==="/api/health"&&request.method==="GET")return json({ok:true,service:"hirotaka-clone-api",browserRendering:!!env.BROWSER,turnstileConfigured:!!env.TURNSTILE_SECRET,turnstileHostname:env.TURNSTILE_HOSTNAME||"hirotakaio.github.io"},200,origin,env);
   if(url.pathname!=="/api/clone"||request.method!=="POST")return json({error:"Not found"},404,origin,env);
   if(origin!==env.ALLOWED_ORIGIN)return json({error:"Origin not allowed"},403,origin,env);
   let body;try{body=await request.json()}catch{return json({error:"Request body must be valid JSON."},400,origin,env)}
