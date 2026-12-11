@@ -41,7 +41,7 @@ The hostname checks are defense-in-depth, not a complete DNS-rebinding or networ
 
 ## Resource limits
 
-The UI offers a configurable page count up to 50, with depth up to 4. The Worker also caps captured assets (300) and total asset bytes (25 MB). Actual capacity depends on Cloudflare plan quotas, browser session duration, target site speed, and Worker limits. Large crawls may time out; a durable job queue and object storage are needed for reliable large-scale jobs.
+The UI offers a configurable page count up to 50, with depth up to 4. The Worker also caps captured assets (300) and total asset bytes (25 MB). Cloudflare currently documents 10 minutes of Browser Run time per day on the Workers Free plan, up to 3 concurrent browser sessions, and a 60-second browser timeout. Actual capacity also depends on target site speed and Worker limits. Large crawls may time out; a durable job queue and object storage are needed for reliable large-scale jobs.
 
 ## Known limitations
 
